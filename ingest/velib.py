@@ -8,6 +8,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
+import oracledb
 import requests
 
 from ingest.db import connect
@@ -33,16 +34,22 @@ def fetch() -> list[dict]:
 
 def store(items: list[dict], run_id: str) -> tuple[int, int]:
     """Insère chaque station telle quelle. Ne connaît pas l'API."""
-    inserees = 0
+    inserees = doublons = 0
     with connect() as conn, conn.cursor() as cur:  # une connexion, un curseur
         for item in items:
             external_id = str(item["station_id"])
             raw = json.dumps(item, sort_keys=True)  # hash de l'objet, pas de la réponse
             payload_hash = hashlib.sha256(raw.encode()).hexdigest()
-            cur.execute(INSERT, [SOURCE, URL, external_id, run_id, raw, payload_hash])
-            inserees += 1
+            try:
+                cur.execute(INSERT, [SOURCE, URL, external_id, run_id, raw, payload_hash])
+                inserees += 1
+            except oracledb.IntegrityError as e:
+                (err,) = e.args
+                if err.code != 1:  # autre chose que ORA-00001 : on ne masque pas
+                    raise
+                doublons += 1  # déjà en base avec ce contenu : on compte et on continue
         conn.commit()  # un seul commit : tout est écrit, ou rien
-    return inserees, 0
+    return inserees, doublons
 
 
 def new_run_id() -> str:
