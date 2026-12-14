@@ -198,33 +198,96 @@ Les 683 stations inchangées n'ont pas été réinsérées.
   4 s, 8 s + jitter, plafond 60 s, `Retry-After` respecté). Les autres 4xx
   lèvent `PermanentError` avec le message de l'API, sans nouvel essai.
 
-### Run sans panne
+Dans les logs, `page=N` est le compteur de pages traitées **par ce run** ; le
+numéro de page de l'API est à la fin de l'URL (`&page=...`).
+
+### Run sans panne (référence)
 
 ```
-_à coller_
+$ python -m ingest.github_issues
+16:08:56 INFO    github_issues page=1 objets=100 inserees=100 doublons=0 quota_restant=4999 url=https://api.github.com/repos/psf/requests/issues?state=all&sort=created&direction=asc&per_page=100
+16:08:57 INFO    github_issues page=2 objets=100 inserees=100 doublons=0 quota_restant=4998 url=...&page=2
+...
+16:09:46 INFO    github_issues page=38 objets=100 inserees=100 doublons=0 quota_restant=4962 url=...&page=38
+16:09:58 WARNING http tentative=1/5 erreur=ConnectionError nouvel_essai_dans=1.2s
+16:10:20 WARNING http tentative=2/5 erreur=ConnectionError nouvel_essai_dans=2.2s
+16:10:42 WARNING http tentative=3/5 erreur=ConnectionError nouvel_essai_dans=4.3s
+16:11:06 WARNING http tentative=4/5 erreur=ConnectionError nouvel_essai_dans=8.0s
+16:11:27 INFO    github_issues page=39 objets=100 inserees=100 doublons=0 quota_restant=4960 url=...&page=39
+...
+16:12:08 INFO    github_issues page=73 objets=46 inserees=46 doublons=0 quota_restant=4926 url=...&page=73
+run 20261214T150855-bc9892b3 : 73 pages, 7246 lus, 7246 insérées, 0 doublons
 ```
+
+La pagination s'arrête à la page 73 parce que sa réponse ne contient plus de
+`rel="next"`. Pendant ce run, une micro-coupure réseau a eu lieu à la page 39 :
+le retry a réessayé avec un délai qui double (1,2 s, 2,2 s, 4,3 s, 8,0 s) et
+la 5e tentative a réussi. Le run a continué sans intervention.
 
 ### Reprise après panne (1.4)
 
-Réseau coupé au milieu de la pagination :
+Run suivant (le précédent était allé au bout, le checkpoint était donc revenu à
+NULL : départ page 1). Wifi coupé après la page 34, puis laissé coupé :
 
 ```
-_à coller_
+$ python -m ingest.github_issues
+16:16:03 INFO    github_issues page=1 objets=100 inserees=0 doublons=100 quota_restant=4925 url=https://api.github.com/repos/psf/requests/issues?state=all&sort=created&direction=asc&per_page=100
+...
+16:16:45 INFO    github_issues page=34 objets=100 inserees=0 doublons=100 quota_restant=4892 url=...&page=34
+16:16:55 WARNING http tentative=1/5 erreur=ReadTimeout nouvel_essai_dans=1.5s
+16:16:57 WARNING http tentative=2/5 erreur=ConnectionError nouvel_essai_dans=2.3s
+16:16:59 WARNING http tentative=3/5 erreur=ConnectionError nouvel_essai_dans=4.4s
+16:17:03 WARNING http tentative=4/5 erreur=ConnectionError nouvel_essai_dans=8.4s
+16:17:12 ERROR   http abandon après 5 tentatives : ConnectionError
+16:17:12 ERROR   github_issues run 20261214T151601-68741e5d interrompu après 34 pages (ConnectionError). Checkpoint : https://api.github.com/repositories/1362490/issues?state=all&sort=created&direction=asc&per_page=100&after=Y3Vyc29yOnYyOpLPAAABWAPcSLDOCw9XmA%3D%3D&page=35
 ```
 
-Contenu de `checkpoints` après l'échec :
+Contenu de `checkpoints` après l'échec : la ligne `github_issues` contient
+l'URL de la page 35, la première page **non** commitée (affichée par la ligne
+`ERROR` ci-dessus). Les pages 1 à 34 sont commitées et ne seront pas relues.
+
+Wifi rétabli, relance :
 
 ```
-_à coller_
+$ python -m ingest.github_issues
+16:22:22 INFO    github_issues reprise depuis le checkpoint : https://api.github.com/repositories/1362490/issues?state=all&sort=created&direction=asc&per_page=100&after=Y3Vyc29yOnYyOpLPAAABWAPcSLDOCw9XmA%3D%3D&page=35
+16:22:23 INFO    github_issues page=1 objets=100 inserees=0 doublons=100 quota_restant=4890 url=...&page=35
+16:22:25 INFO    github_issues page=2 objets=100 inserees=0 doublons=100 quota_restant=4889 url=...&page=36
+...
+16:23:24 INFO    github_issues page=39 objets=46 inserees=0 doublons=46 quota_restant=4852 url=...&page=73
+run 20261214T152222-0f5575bf : 39 pages, 3846 lus, 0 insérées, 3846 doublons
 ```
 
-Réseau rétabli, relance :
+Après cette reprise, `checkpoints` (connexion staging) :
 
 ```
-_à coller_
+CONNECTOR      CURSOR_VALUE                          UPDATED_AT
+pg_commandes   2026-12-14T14:56:41.953413+00:00      14/12/26 14:56:42,384622000 GMT
+github_issues  (null)                                14/12/26 15:23:24,605218000 GMT
 ```
 
-_à compléter : comparaison des totaux avec le run sans panne_
+Le run est allé au bout : le checkpoint est remis à NULL pour que le prochain
+reparte du début.
+
+### Comparaison
+
+| | Pages | Issues lues |
+|---|---|---|
+| Run avec panne (pages 1 à 34) | 34 | 3 400 |
+| Reprise depuis le checkpoint (pages 35 à 73) | 39 | 3 846 |
+| **Total panne + reprise** | **73** | **7 246** |
+| Run sans panne | 73 | 7 246 |
+
+Même total, sans trou ni doublon :
+
+```sql
+SELECT count(*), count(DISTINCT external_id) FROM github_issues_raw;
+-- 7246   7246
+```
+
+Les deux derniers runs n'insèrent rien (`0 insérées`) : aucune issue n'avait
+changé depuis le run de référence, toutes ont été refusées par la contrainte
+UNIQUE et comptées en doublons.
 
 ## 2. Extraction incrémentale PostgreSQL
 
