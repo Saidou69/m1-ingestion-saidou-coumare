@@ -6,3 +6,4 @@ psycopg[binary]>=3.2
 pyarrow>=18
 pandas>=2.2
 boto3>=1.35
+responses>=0.25
