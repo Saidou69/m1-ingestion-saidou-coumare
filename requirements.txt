@@ -3,3 +3,6 @@ requests>=2.31
 python-dotenv>=1.0
 pytest>=8.0
 psycopg[binary]>=3.2
+pyarrow>=18
+pandas>=2.2
+boto3>=1.35
