@@ -56,7 +56,7 @@ def to_item(row: dict) -> dict:
     return item
 
 
-def fetch_batch(src, watermark: str, limit: int = BATCH) -> list[dict]:
+def fetch_batch(src, watermark: str, limit: int) -> list[dict]:
     with src.cursor(row_factory=dict_row) as cur:
         cur.execute(QUERY, {"watermark": watermark, "limit": limit})
         return [to_item(row) for row in cur.fetchall()]
@@ -67,7 +67,7 @@ def run(conn, src, run_id: str, endpoint: str) -> dict:
     log.info("watermark de départ : %s", watermark)
     totaux = {"lots": 0, "lues": 0, "inserees": 0, "doublons": 0}
     while True:
-        items = fetch_batch(src, watermark)
+        items = fetch_batch(src, watermark, BATCH)
         if not items:
             break
         inserees, doublons = store(conn, TABLE, SOURCE, endpoint, items, run_id, "id")
