@@ -2,10 +2,10 @@
 
 Dépôt **ingestion** du module M1 Collecte & ingestion : connecteurs Python qui
 lisent une source (API, base PostgreSQL) et insèrent les objets, tels quels,
-dans le schéma `staging` d'Oracle.
+dans le schéma `staging` d'Oracle, puis transformations vers `integration` et `mart`.
 
-> **Nécessite les migrations du dépôt `m1-db-saidou-coumare` jusqu'à 005**
-> (`velib_raw`, `checkpoints`, `commandes_raw`, `github_issues_raw`) et les
+> **Nécessite les migrations du dépôt `m1-db-saidou-coumare` jusqu'à 010**
+> (staging, integration, mart et les droits entre eux) et les
 > conteneurs `oracle-free`, `m1-postgres` et `m1-minio` (voir le README de m1-db).
 > Ce dépôt ne contient aucun `CREATE TABLE`.
 
@@ -17,7 +17,10 @@ dans le schéma `staging` d'Oracle.
 | `ingest/store.py` | insertion en staging, empreinte SHA-256, doublons comptés, un commit par lot | d'où viennent les objets |
 | `ingest/db.py` | connexion Oracle, lecture et écriture des checkpoints | le contenu des objets |
 | `ingest/config.py` | lecture du `.env` | |
-| `ingest/velib.py` | connecteur Vélib' (TP 1, non paginé) | |
+| `ingest/velib.py` | connecteur Vélib' (non paginé), avec contrôle avant staging | |
+| `ingest/regles.py` | les quatre règles de qualité Vélib' | d'où viennent les stations, où elles vont |
+| `ingest/ranger.py` | staging -> `integration.velib_mesures` | |
+| `ingest/repondre.py` | integration -> `mart.velib_stations_vides` | |
 | `ingest/github_issues.py` | connecteur GitHub issues : pagination, retry, checkpoint | |
 | `ingest/commandes.py` | extraction incrémentale de `shop.commandes` (watermark) | |
 | `ingest/export_parquet.py` | export d'un jour de `commandes_raw` en Parquet sur MinIO | |
@@ -39,7 +42,9 @@ qu'à passer de 60 à 5 000 appels par heure.
 python -m ingest.github_issues                     # API GitHub paginée
 python -m ingest.commandes                         # extraction incrémentale PostgreSQL
 python -m ingest.export_parquet --date 2026-12-14  # export Parquet sur MinIO
-python -m ingest.velib                             # connecteur du TP 1
+python -m ingest.velib                             # API Vélib', contrôle puis staging
+python -m ingest.ranger                            # staging -> integration
+python -m ingest.repondre                          # integration -> mart
 ```
 
 ## Tests
@@ -51,6 +56,107 @@ python -m pytest -q
 Sans réseau ni base : les réponses HTTP sont simulées avec `responses`, Oracle
 et PostgreSQL sont remplacés par de faux curseurs (`tests/fakes.py`), et
 `time.sleep` est neutralisé.
+
+---
+
+# Compte rendu TP 3
+
+- **Source :** Vélib' Métropole, état des stations (`staging.velib_raw`).
+- **Clé métier :** `(station_id, mesure_a)`, l'état d'une station à un instant.
+- **Question :** quelles stations sont le plus souvent vides ?
+
+## Tout relancer, dans l'ordre
+
+1. Appliquer les migrations 000 à 010 de `m1-db-saidou-coumare`.
+2. Remplir `.env`, y compris `INTEGRATION_*` et `MART_*`.
+3. Lancer :
+
+```bash
+python -m ingest.velib      # 1. vérifier et charger le staging
+python -m ingest.ranger     # 2. ranger dans integration
+python -m ingest.repondre   # 3. répondre dans mart
+```
+
+## Tâche 1 : vérifier
+
+| Règle | Pourquoi |
+|-------|----------|
+| `station_id` présent et entier | sans lui, on ne sait pas de quelle station on parle |
+| `num_bikes_available` entier, positif ou nul | un nombre de vélos négatif est impossible |
+| `is_installed`, `is_renting`, `is_returning` valent 0 ou 1 | ce sont des oui / non |
+| `last_reported` est une date passée (tolérance de 5 minutes) | sinon la mesure ne peut pas être datée |
+
+Ces règles sont structurelles : elles resteraient vraies pour un autre usage des
+données. Une station refusée va dans `staging.velib_rejets` avec la raison.
+
+Démonstration, avec cinq fausses stations ajoutées à la réponse de l'API :
+
+```
+$ python -m ingest.velib --ajouter exemples/fausses_stations.json
+run 20261215T120727-dcb7a2fc : 1530 lues, 88 insérées, 1437 doublons, 5 rejetées (5 nouvelles, 0 déjà connues)
+$ python -m ingest.velib --ajouter exemples/fausses_stations.json
+run 20261215T120728-592cad2d : 1530 lues, 0 insérées, 1525 doublons, 5 rejetées (0 nouvelles, 5 déjà connues)
+```
+
+Les 3996 lignes chargées avant la mise en place des règles ont été contrôlées
+après coup : toutes les respectent.
+
+## Tâche 2 : ranger
+
+`JSON_TABLE` transforme le JSON en colonnes typées, `ROW_NUMBER` garde la
+dernière version reçue de chaque clé, `MERGE` charge sans doublon.
+
+```
+$ python -m ingest.ranger
+ranger : 4741 lignes écrites, 4741 mesures au total
+$ python -m ingest.ranger
+ranger : 0 lignes écrites, 4741 mesures au total
+```
+
+À ce moment, le staging contenait 5588 lignes pour 4741 clés : une même mesure
+peut arriver plusieurs fois avec un contenu différent. Après un nouveau relevé,
+la table contient 6241 mesures.
+
+## Tâche 3 : répondre
+
+Une ligne par station. `nb_mesures` dit sur combien de mesures le taux est
+calculé. Une station hors service ou fermée à la location n'est pas « vide » :
+ces mesures ne comptent pas.
+
+```
+$ python -m ingest.repondre
+répondre : 1525 lignes écrites, 1525 stations au total
+$ python -m ingest.repondre
+répondre : 0 lignes écrites, 1525 stations au total
+```
+
+```sql
+-- connexion oracle-free-mart
+SELECT * FROM v_stations_vides
+ORDER BY "pourcentage_vide" DESC, "nombre_de_mesures" DESC, "station";
+```
+
+| station | pourcentage_vide | velos_en_moyenne | nombre_de_mesures |
+|---------|------------------|------------------|-------------------|
+| 20035 | 100 | 0 | 5 |
+| 19038 | 100 | 0 | 4 |
+| 20111 | 100 | 0 | 4 |
+| 32305 | 100 | 0 | 4 |
+| 11201 | 75 | 1,5 | 4 |
+
+Quatre stations étaient vides à toutes les mesures, 1214 ne l'étaient jamais.
+
+**Rejets :** les cinq fausses stations sont dans `velib_rejets`, et aucune
+n'apparaît dans `velib_raw`, `velib_mesures` ni `velib_stations_vides`.
+
+**Droits :** avant la migration 009, `mart` obtient `ORA-00942` sur
+`integration.velib_mesures` ; après, la lecture passe. `mart` n'a toujours aucun
+accès à `staging`.
+
+**Limite :** il n'y a que 6 mesures au plus par station, prises sur trois jours
+(5, 14 et 15 décembre). Le classement montre que la chaîne fonctionne ; pour
+décider où remettre des vélos, il faudrait des relevés réguliers pendant
+plusieurs semaines.
 
 ---
 
