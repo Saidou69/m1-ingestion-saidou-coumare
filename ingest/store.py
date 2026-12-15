@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import oracledb
 
 _TABLE = re.compile(r"^[a-z_]+_raw$")
+_TABLE_REJETS = re.compile(r"^[a-z_]+_rejets$")
 
 
 def new_run_id() -> str:
@@ -41,3 +42,29 @@ def store(conn, table: str, source: str, endpoint: str,
                 doublons += 1
     conn.commit()  # un seul commit par lot : tout est écrit, ou rien
     return inserees, doublons
+
+
+def store_rejets(conn, table: str, source: str, rejets: list[tuple[dict, str]],
+                 run_id: str, key: str) -> tuple[int, int]:
+    """Enregistre les objets refusés avec la raison. Renvoie (enregistrés, déjà connus)."""
+    if not _TABLE_REJETS.match(table):
+        raise ValueError(f"nom de table inattendu : {table}")
+    sql = (
+        f"INSERT INTO {table} (source, raison, external_id, run_id, payload, payload_hash) "
+        "VALUES (:1, :2, :3, :4, :5, :6)"
+    )
+    enregistres = connus = 0
+    with conn.cursor() as cur:
+        for item, raison in rejets:
+            external_id = None if item.get(key) is None else str(item[key])
+            raw = json.dumps(item, sort_keys=True)
+            payload_hash = hashlib.sha256(raw.encode()).hexdigest()
+            try:
+                cur.execute(sql, [source, raison, external_id, run_id, raw, payload_hash])
+                enregistres += 1
+            except oracledb.IntegrityError as e:
+                if "ORA-00001" not in str(e):
+                    raise
+                connus += 1
+    conn.commit()
+    return enregistres, connus
