@@ -1,13 +1,14 @@
-"""Connexion Oracle (schéma staging) et checkpoints des connecteurs."""
+"""Connexions Oracle (une par schéma) et checkpoints des connecteurs."""
 import oracledb
 
 from ingest import config
 
 
-def connect() -> oracledb.Connection:
+def connect(prefixe: str = "DB") -> oracledb.Connection:
+    """DB = staging, INTEGRATION ou MART : préfixe des variables du .env."""
     return oracledb.connect(
-        user=config.get("DB_USER"),
-        password=config.get("DB_PASSWORD"),
+        user=config.get(f"{prefixe}_USER"),
+        password=config.get(f"{prefixe}_PASSWORD"),
         dsn=config.get("DB_DSN"),
     )
 
