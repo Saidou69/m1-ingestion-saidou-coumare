@@ -1,0 +1,7 @@
+[
+  {"num_bikes_available": 5, "num_docks_available": 10, "is_installed": 1, "is_renting": 1, "is_returning": 1, "last_reported": 1797240000, "stationCode": "FAUX-1"},
+  {"station_id": 990000002, "num_bikes_available": -3, "num_docks_available": 10, "is_installed": 1, "is_renting": 1, "is_returning": 1, "last_reported": 1797240000, "stationCode": "FAUX-2"},
+  {"station_id": 990000003, "num_bikes_available": 5, "num_docks_available": 10, "is_installed": 1, "is_renting": 7, "is_returning": 1, "last_reported": 1797240000, "stationCode": "FAUX-3"},
+  {"station_id": 990000004, "num_bikes_available": 5, "num_docks_available": 10, "is_installed": 1, "is_renting": 1, "is_returning": 1, "last_reported": 4102444800, "stationCode": "FAUX-4"},
+  {"station_id": 990000005, "num_bikes_available": "douze", "num_docks_available": 10, "is_installed": 1, "is_renting": 1, "is_returning": 1, "last_reported": null, "stationCode": "FAUX-5"}
+]
