@@ -1,0 +1,23 @@
+# À copier à côté du docker-compose.yml du cours : docker compose fusionne les deux.
+# M1_INGESTION_DIR (chemin de ce dépôt) se définit dans le .env du dossier airflow/.
+# Les identifiants viennent du .env de ce dépôt, jamais commité.
+
+x-m1: &m1
+  env_file:
+    - ${M1_INGESTION_DIR:?chemin du depot m1-ingestion}/.env
+  environment:
+    _PIP_ADDITIONAL_REQUIREMENTS: oracledb requests pydantic python-dotenv psycopg[binary]
+    PYTHONPATH: /opt/airflow/m1-depot
+    # Vu du conteneur, la machine s'appelle host.docker.internal et non localhost.
+    DB_DSN: host.docker.internal:1521/FREEPDB1
+    PG_HOST: host.docker.internal
+  volumes:
+    - ${M1_INGESTION_DIR}:/opt/airflow/m1-depot:ro
+    - ${M1_INGESTION_DIR}/dags:/opt/airflow/dags/m1:ro
+
+services:
+  airflow-apiserver: *m1
+  airflow-scheduler: *m1
+  airflow-dag-processor: *m1
+  airflow-triggerer: *m1
+  airflow-cli: *m1
