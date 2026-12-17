@@ -30,6 +30,15 @@ QUERY = """
     LIMIT %(limit)s
 """
 
+# Même lecture, mais pour une période donnée : c'est ce qu'appelle l'orchestrateur.
+QUERY_INTERVALLE = """
+    SELECT id, client, montant, statut, created_at, updated_at
+    FROM commandes
+    WHERE updated_at >= %(start)s
+      AND updated_at < %(end)s
+    ORDER BY updated_at, id
+"""
+
 log = logging.getLogger("commandes")
 
 
@@ -62,6 +71,18 @@ def fetch_batch(src, watermark: str, limit: int) -> list[dict]:
         return [to_item(row) for row in cur.fetchall()]
 
 
+def fetch_between(src, start: datetime, end: datetime) -> list[dict]:
+    """Commandes modifiées dans [start, end[ : la période est donnée, jamais calculée ici."""
+    with src.cursor(row_factory=dict_row) as cur:
+        cur.execute(QUERY_INTERVALLE, {"start": start, "end": end})
+        return [to_item(row) for row in cur.fetchall()]
+
+
+def endpoint() -> str:
+    """Base et table lues, sans mot de passe."""
+    return f"postgresql://{config.get('PG_HOST')}:{config.get('PG_PORT')}/{config.get('PG_DB')}/commandes"
+
+
 def run(conn, src, run_id: str, endpoint: str) -> dict:
     watermark = get_checkpoint(conn, CONNECTOR) or DEBUT
     log.info("watermark de départ : %s", watermark)
@@ -85,9 +106,8 @@ def run(conn, src, run_id: str, endpoint: str) -> dict:
 def main() -> None:
     setup_logging()
     run_id = new_run_id()
-    endpoint = f"postgresql://{config.get('PG_HOST')}:{config.get('PG_PORT')}/{config.get('PG_DB')}/commandes"
     with connect() as conn, connect_source() as src:
-        t = run(conn, src, run_id, endpoint)
+        t = run(conn, src, run_id, endpoint())
     print(f"run {run_id} : {t['lues']} lues, {t['inserees']} insérées, {t['doublons']} doublons")
 
 
