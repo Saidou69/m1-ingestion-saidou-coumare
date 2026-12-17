@@ -5,6 +5,7 @@ Les stations refusées vont dans staging.velib_rejets, avec la raison.
 """
 import argparse
 import json
+from datetime import datetime
 
 from ingest import config, http
 from ingest.db import connect
@@ -19,6 +20,18 @@ TABLE_REJETS = "velib_rejets"
 def fetch(url: str) -> list[dict]:
     """La liste des stations est sous data.stations."""
     return http.get_json(url)["data"]["stations"]
+
+
+def fetch_between(url: str, start: datetime, end: datetime) -> list[dict]:
+    """Stations dont la dernière mesure tombe dans [start, end[.
+
+    L'API ne donne que l'état actuel : on ne peut pas lui demander un jour passé. Ce
+    filtre évite de ranger l'état d'aujourd'hui dans le run d'un autre jour. Une date
+    illisible n'est pas filtrée : c'est aux règles de qualité de la refuser.
+    """
+    debut, fin = start.timestamp(), end.timestamp()
+    return [s for s in fetch(url)
+            if type(s.get("last_reported")) is not int or debut <= s["last_reported"] < fin]
 
 
 def main() -> None:

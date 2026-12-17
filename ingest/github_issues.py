@@ -4,6 +4,8 @@ Pagination par en-tête Link, retry sur les erreurs transitoires, checkpoint
 écrit après chaque page commitée pour reprendre après une panne.
 """
 import logging
+from datetime import datetime, timezone
+from urllib.parse import quote
 
 import requests
 
@@ -28,6 +30,17 @@ def make_session() -> requests.Session:
     if token:  # dans l'en-tête, jamais dans l'URL stockée en staging
         session.headers["Authorization"] = f"Bearer {token}"
     return session
+
+
+def fetch_between(session, url: str, start: datetime, end: datetime) -> list[dict]:
+    """Issues modifiées dans [start, end[. L'API filtre le début (since), nous la fin."""
+    since = start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fin = end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    separateur = "&" if "?" in url else "?"
+    issues = []
+    for _, items, _, _ in fetch_pages(session, f"{url}{separateur}since={quote(since)}"):
+        issues += [i for i in items if i["updated_at"] < fin]  # même format : comparables en texte
+    return issues
 
 
 def run(conn, session, start_url: str, run_id: str, totaux: dict) -> dict:
