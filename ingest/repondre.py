@@ -47,11 +47,18 @@ WHEN NOT MATCHED THEN INSERT (
 """
 
 
-def main() -> None:
+def repondre() -> int:
+    """Recalcule la réponse. Renvoie le nombre de lignes écrites."""
     with connect("MART") as conn, conn.cursor() as cur:
         cur.execute(TRANSFORMATION)
         ecrites = cur.rowcount
         conn.commit()
+    return ecrites
+
+
+def main() -> None:
+    ecrites = repondre()
+    with connect("MART") as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM velib_stations_vides")
         total = cur.fetchone()[0]
     print(f"répondre : {ecrites} lignes écrites, {total} stations au total")

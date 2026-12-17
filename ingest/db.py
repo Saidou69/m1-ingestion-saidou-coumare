@@ -1,4 +1,6 @@
 """Connexions Oracle (une par schéma) et checkpoints des connecteurs."""
+from datetime import datetime, timezone
+
 import oracledb
 
 from ingest import config
@@ -11,6 +13,14 @@ def connect(prefixe: str = "DB") -> oracledb.Connection:
         password=config.get(f"{prefixe}_PASSWORD"),
         dsn=config.get("DB_DSN"),
     )
+
+
+def bornes(start: datetime | None, end: datetime | None) -> dict:
+    """Période à transformer, en UTC sans fuseau comme dans integration. None : pas de limite."""
+    def utc(instant, defaut):
+        return instant.astimezone(timezone.utc).replace(tzinfo=None) if instant else defaut
+
+    return {"debut": utc(start, datetime(1970, 1, 1)), "fin": utc(end, datetime(9999, 1, 1))}
 
 
 def get_checkpoint(conn, connector: str) -> str | None:

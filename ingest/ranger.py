@@ -3,11 +3,11 @@
 Clé métier : (station_id, mesure_a). Si le staging contient plusieurs versions
 d'une même clé, seule la dernière arrivée est gardée.
 """
-from ingest.db import connect
+from datetime import datetime
 
-TRANSFORMATION = """
-MERGE INTO velib_mesures c
-USING (
+from ingest.db import bornes, connect
+
+SELECTION = """
     SELECT station_id, mesure_a, code_station, velos_disponibles, velos_mecaniques,
            velos_electriques, bornes_libres, est_installee, location_ouverte,
            retour_ouvert, staging_id
@@ -39,7 +39,12 @@ USING (
         ) v
     )
     WHERE rang = 1
-) s
+      AND mesure_a >= :debut AND mesure_a < :fin
+"""
+
+TRANSFORMATION = f"""
+MERGE INTO velib_mesures c
+USING ({SELECTION}) s
 ON (c.station_id = s.station_id AND c.mesure_a = s.mesure_a)
 WHEN MATCHED THEN UPDATE SET
     c.code_station = s.code_station,
@@ -63,11 +68,32 @@ WHEN NOT MATCHED THEN INSERT (
 """
 
 
-def main() -> None:
+RESTE = f"""
+SELECT count(*) FROM ({SELECTION}) s
+LEFT JOIN velib_mesures c ON c.station_id = s.station_id AND c.mesure_a = s.mesure_a
+WHERE c.staging_id IS NULL OR c.staging_id <> s.staging_id
+"""
+
+
+def reste(start: datetime | None = None, end: datetime | None = None) -> int:
+    """Nombre de mesures de la période présentes en staging et pas encore rangées."""
     with connect("INTEGRATION") as conn, conn.cursor() as cur:
-        cur.execute(TRANSFORMATION)
+        cur.execute(RESTE, bornes(start, end))
+        return cur.fetchone()[0]
+
+
+def ranger(start: datetime | None = None, end: datetime | None = None) -> int:
+    """Range les mesures de la période. Renvoie le nombre de lignes écrites."""
+    with connect("INTEGRATION") as conn, conn.cursor() as cur:
+        cur.execute(TRANSFORMATION, bornes(start, end))
         ecrites = cur.rowcount
         conn.commit()
+    return ecrites
+
+
+def main() -> None:
+    ecrites = ranger()
+    with connect("INTEGRATION") as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM velib_mesures")
         total = cur.fetchone()[0]
     print(f"ranger : {ecrites} lignes écrites, {total} mesures au total")
