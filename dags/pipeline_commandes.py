@@ -4,6 +4,7 @@ Ce fichier dit QUAND et DANS QUEL ORDRE. Le travail est dans ingest/pipeline.py 
 chaque tâche importe une fonction et l'appelle avec la période du run.
 """
 import logging
+from datetime import timedelta
 from pathlib import Path
 
 import pendulum
@@ -15,6 +16,24 @@ log = logging.getLogger(__name__)
 DATA_DIR = Path("/opt/airflow/data")
 
 
+def alerte_echec(context) -> None:
+    """Appelée après le dernier essai d'une tâche, pas à chaque essai raté."""
+    from ingest.alertes import ecrire
+    ti = context["task_instance"]
+    log.error(ecrire(DATA_DIR / "alertes.log", ti.dag_id, ti.task_id, context["run_id"],
+                     ti.try_number, context.get("exception")))
+
+
+default_args = {
+    "retries": 3,
+    "retry_delay": timedelta(seconds=30),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": timedelta(minutes=5),
+    "execution_timeout": timedelta(minutes=10),
+    "on_failure_callback": alerte_echec,
+}
+
+
 @dag(
     dag_id="pipeline_commandes",
     description="Commandes et Vélib' -> staging -> integration -> mart",
@@ -24,6 +43,8 @@ DATA_DIR = Path("/opt/airflow/data")
     start_date=pendulum.datetime(2026, 11, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,
+    dagrun_timeout=timedelta(hours=1),
+    default_args=default_args,
     tags=["m1", "tp4"],
 )
 def pipeline_commandes():
@@ -40,6 +61,8 @@ def pipeline_commandes():
     @task
     def extraire(source: str, **context) -> dict:
         from ingest import pipeline
+        if Variable.get("pipeline_commandes_panne", default="false").lower() == "true":
+            raise RuntimeError("Panne simulée (Variable pipeline_commandes_panne=true)")
         return pipeline.extraire(source, context["data_interval_start"],
                                  context["data_interval_end"], DATA_DIR / "pipeline_commandes")
 
